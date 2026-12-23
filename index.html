@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>File Clue — Identify a mystery file</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;width:min(92%,920px);background:#f8f8f2;color:#162d2a;font:16px/1.55 system-ui,sans-serif}
+header,footer,nav{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:21px 0;border-bottom:1px solid #ced8ce}strong{font-size:22px;letter-spacing:-1px}i{font: bold 17px monospace;background:#173a32;color:#d5ff83;padding:8px;border-radius:9px;margin-right:8px}
+a,button{color:#155e50;font:600 15px system-ui;cursor:pointer}button{border:0;background:none;padding:12px;border-radius:9px}button:hover,a:hover{text-decoration:underline}
+h1{font-size:clamp(36px,6vw,62px);line-height:1.04;letter-spacing:-.06em;margin:40px auto 16px}
+p{color:#48615a;margin:8px 0 18px}em{font:inherit;color:#087360}
+#drop{border:2px dashed #77a899;background:radial-gradient(#cce3d7 1px,transparent 1px) 0 0/16px 16px,#edf6ec;border-radius:20px;text-align:center;padding:26px 8px;margin:26px 0 16px}
+#drop.over{background:#d7ffa3}svg{display:block;margin:auto}h2{font-size:21px;margin:8px 0;letter-spacing:-.04em}
+.primary{background:#163e34;color:white;padding:13px 20px}
+article{background:white;padding:18px 22px;border:1px solid #cfdbd4;border-radius:14px;margin:10px 0;overflow-wrap:anywhere}
+b{color:#146353}mark{background:#ffedbc;color:#794104;padding:4px 9px;border-radius:8px;font-size:14px}
+code{display:block;letter-spacing:.06em;color:#d6ff90;background:#183a33;padding:12px;border-radius:8px;line-height:1.7}
+summary{cursor:pointer;font-weight:600}footer{font-size:14px;border-top:1px solid #ced8ce;margin:24px 0;padding:18px 0;color:#466258}
+small{display:block;margin:10px 0;color:#466258}[hidden]{display:none}
+</style></head>
+<body>
+<header><strong><i>0x</i>File Clue</strong><a href="https://github.com/DeepakDevLabs18/file-clue-standalone">GitHub ↗</a></header>
+<main>
+<h1>What’s inside <em>this file?</em></h1>
+<p>Lost the extension? Check the first bytes and save a renamed copy. Your files stay on your device.</p>
+<section id="drop">
+<svg width="86" height="70" viewBox="0 0 90 74" aria-hidden="true" stroke="#173d33" stroke-width="3" stroke-linejoin="round"><path fill="#d6ff86" d="M15 13h22l9 9h29v38H15Z"/><path fill="white" d="M27 47V5h24l11 11v31Z"/><path fill="none" d="M51 5v12h11M34 24h19M34 31h11"/><path fill="#bcf271" d="M15 60 9 36h65l-6 24Z"/><circle fill="#fff" cx="60" cy="44" r="14"/><path stroke-width="6" d="m70 54 13 13"/></svg>
+<h2>Drop files here</h2>
+<input hidden multiple type="file" id="files"><button class="primary" id="pick">Choose files</button>
+<button id="sample">Try a sample →</button>
+<small>Up to 50 files per check · No uploads · No account</small>
+</section>
+<nav><b id="status" role="status"></b><div id="actions" hidden><button id="report">Save JSON report</button><button id="clear">Clear</button></div></nav>
+<div id="results"></div>
+<details><summary>Which files can I check?</summary><p>PNG, JPEG, GIF, TIFF, WebP, PDF, WAV, AVI, FLAC, Ogg, SQLite, gzip, 7z, RAR and ZIP. For some ZIP files we can also recognize Word, Excel and PowerPoint structures. Plain text and many other formats lack a unique signature.</p></details>
+<footer>Signatures can be copied. A match cannot prove a file is safe or complete. Only open files you trust.
+<a href="index.html" download="File-Clue.html">Download offline app ↓</a></footer>
+</main>
+<script id="engine">
+const formats = [
+ ['PNG image','png','89504e470d0a1a0a0000000d49484452',45],
+ ['JPEG image','jpg jpeg jpe','ffd8ff',12],
+ ['GIF image','gif','474946383761',13],['GIF image','gif','474946383961',13],
+ ['PDF document','pdf','255044462d',12],
+ ['TIFF family','tif tiff dng nef cr2','49492a00',8,true],
+ ['TIFF family','tif tiff','4d4d002a',8,true],
+ ['FLAC audio','flac','664c6143',42],
+ ['Ogg container','ogg oga ogv opus','4f67675300',27,true],
+ ['SQLite database','sqlite sqlite3 db db3','53514c69746520666f726d6174203300',100,true],
+ ['gzip archive','gz tgz','1f8b08',18,true],
+ ['7-Zip archive','7z','377abcaf271c',32,true],
+ ['RAR archive','rar','526172211a0700',14,true],['RAR archive','rar','526172211a070100',16,true]
+]
+const bytes=async(file,start,end)=>new Uint8Array(await file.slice(start,end).arrayBuffer())
+const hex=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('')
+// Read only the ZIP index. Never decompress or render member contents.
+async function office(file){
+ const tail=await bytes(file,Math.max(0,file.size-65557),file.size)
+ const v=new DataView(tail.buffer)
+ for(let i=tail.length-22;i>=0;i--){
+  if(v.getUint32(i,true)!==0x06054b50 || i+22+v.getUint16(i+20,true)!==tail.length)continue
+  const count=v.getUint16(i+10,true),len=v.getUint32(i+12,true),offset=v.getUint32(i+16,true)
+  if(v.getUint32(i+4,true)||count!==v.getUint16(i+8,true)||count>10000||len>2097152||offset+len!==file.size-tail.length+i)return
+  const data=await bytes(file,offset,offset+len), d=new DataView(data.buffer)
+  const names=new Set(), decoder=new TextDecoder()
+  let pos=0
+  for(let n=0;n<count;n++){
+   if(pos+46>len||d.getUint32(pos,true)!==0x02014b50)return
+   const size=d.getUint16(pos+28,true)
+   names.add(decoder.decode(data.subarray(pos+46,pos+46+size)))
+   pos+=46+size+d.getUint16(pos+30,true)+d.getUint16(pos+32,true)
+  }
+  if(pos!==len||!names.has('[Content_Types].xml'))return
+  const hits=[['Word','word/document.xml'],['Excel','xl/workbook.xml'],['PowerPoint','ppt/presentation.xml']].filter(x=>names.has(x[1]))
+  if(hits.length===1)return hits[0]
+  return
+ }
+}
+async function inspect(file){
+ const head=await bytes(file,0,16), raw=hex(head)
+ const result={name:file.name,size:file.size,header:raw.match(/../g)?.join(' ').toUpperCase()||'',type:'Unknown',status:'Inconclusive',reason:file.size?'No supported signature found. Keep the original name and check with the sender.':'This file contains no data.'}
+ let hit=formats.find(x=>raw.startsWith(x[2]))
+ if(raw.startsWith('52494646')){
+  const tag=String.fromCharCode(...head.slice(8,12))
+  const kind=new Map([['WEBP',['WebP image','webp']],['WAVE',['WAV audio','wav wave']],['AVI ',['AVI video','avi']]]).get(tag)
+  if(kind)hit=[...kind,'52494646',20,false,'RIFF with '+tag+' at byte offset 8']
+ }
+ if(/^(504b0304|504b0506)/.test(raw)){
+  const doc=await office(file)
+  return {...result,type:doc?doc[0]+' package':'ZIP family',status:'Container',reason:doc?'The ZIP index contains '+doc[1]+'. The exact document variant is uncertain.':'Several formats use ZIP. The exact subtype is unclear. Keep the original extension.'}
+ }
+ if(!hit)return result
+ const [type,aliases,signature,min,ambiguous,evidence]=hit
+ if(file.size<min)return {...result,reason:'Possible '+type+' header, but this file looks incomplete.'}
+ const allowed=aliases.split(' '),dot=file.name.lastIndexOf('.'),ext=dot>0?file.name.slice(dot+1).toLowerCase():''
+ const match=allowed.includes(ext)
+ result.type=type
+ result.status=match?'Extension matches':ambiguous?'Check format':ext?'Extension mismatch':'Missing extension'
+ result.reason=(evidence||'Starts with '+signature.match(/../g).join(' ').toUpperCase())+'. Common extensions include '+allowed.map(x=>'.'+x).join(', ')+'.'
+ if(!match&&!ambiguous){
+  const stem=(dot>0?file.name.slice(0,dot):file.name).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069<>:"/\\|?*]/g,'_')
+  result.copy=(stem||'file')+'.'+allowed[0]
+ }
+ return result
+}
+</script>
+<script>
+const el=id=>document.getElementById(id)
+let rows=[],run=0
+function save(blob,name){
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(blob)
+ a.download=name
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+function show(file,row){
+ const card=document.createElement('article')
+ function add(tag,text,parent=card){
+  const item=document.createElement(tag)
+  item.textContent=text
+  parent.append(item)
+  return item
+ }
+ const line=add('nav','')
+ add('b',row.name+' · '+row.size.toLocaleString()+' bytes',line)
+ add(row.status==='Extension matches'?'b':'mark',row.status,line)
+ add('h2',row.type)
+ add('p',row.reason)
+ if(row.header)add('code',row.header)
+ if(row.copy){
+  add('small','Same contents, new name. This does not repair damage or convert formats.')
+  const btn=add('button','Save copy as '+row.copy)
+  btn.className='primary'
+  btn.style.overflowWrap='anywhere'
+  btn.onclick=()=>save(file.slice(0,file.size,'application/octet-stream'),row.copy)
+ }
+ el('results').append(card)
+}
+async function check(files){
+ const token=++run
+ rows=[]
+ el('actions').hidden=true
+ el('results').replaceChildren()
+ el('status').textContent=files.length>50?'Please choose up to 50 files.':files.length?'Checking…':''
+ if(!files.length||files.length>50)return
+ for(const file of files){
+  let row
+  try{row=await inspect(file)}catch{row={name:file.name,size:file.size,type:'Unreadable',status:'Read error',reason:'Select a local file and try again.'}}
+  if(token!==run)return
+  rows.push(row)
+  show(file,row)
+ }
+ el('status').textContent=rows.length+(rows.length===1?' file':' files')+' checked'
+ el('actions').hidden=false
+}
+el('pick').onclick=()=>el('files').click()
+el('files').onchange=e=>{check([...e.target.files]);e.target.value=''}
+el('clear').onclick=()=>check([])
+el('report').onclick=()=>save(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}),'file-clue.json')
+el('sample').onclick=()=>{
+ const data=atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+ check([new File([Uint8Array.from(data,c=>c.charCodeAt(0))],'photo.txt')])
+}
+const drop=el('drop')
+window.ondragover=e=>e.preventDefault()
+window.ondrop=e=>e.preventDefault()
+drop.ondragover=()=>drop.classList.add('over')
+drop.ondragleave=()=>drop.classList.remove('over')
+drop.ondrop=e=>{drop.classList.remove('over');check([...e.dataTransfer.files])}
+</script></body></html>
